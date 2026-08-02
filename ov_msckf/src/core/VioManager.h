@@ -96,7 +96,10 @@ public:
   void initialize_with_gt(Eigen::Matrix<double, 17, 1> imustate);
 
   /// If we are initialized or not
-  bool initialized() { return is_initialized_vio && timelastupdate != -1; }
+  // Static initialization with ZUPT can complete before the first regular
+  // camera update. The implementation accepts that initialized state before
+  // timelastupdate has been populated.
+  bool initialized();
 
   /// Timestamp that the system was initialized at
   double initialized_time() { return startup_time; }

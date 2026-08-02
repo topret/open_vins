@@ -145,6 +145,9 @@ protected:
   std::shared_ptr<Simulator> _sim;
 
   // Our publishers
+  // ImageTransport must outlive its publishers. A constructor-local instance
+  // causes a use-after-free in ROS 2 image_transport during node startup.
+  std::unique_ptr<image_transport::ImageTransport> image_transport_;
   image_transport::Publisher it_pub_tracks, it_pub_loop_img_depth, it_pub_loop_img_depth_color;
   rclcpp::Publisher<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr pub_poseimu;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pub_odomimu;

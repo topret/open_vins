@@ -163,6 +163,8 @@ VioManager::VioManager(VioManagerOptions &params_) : thread_init_running(false),
   }
 }
 
+bool VioManager::initialized() { return is_initialized_vio && state != nullptr && state->_timestamp >= startup_time; }
+
 void VioManager::feed_measurement_imu(const ov_core::ImuData &message) {
 
   // The oldest time we need IMU with is the last clone
