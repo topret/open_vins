@@ -89,6 +89,15 @@ bool InertialInitializer::initialize(double &timestamp, Eigen::MatrixXd &covaria
     }
   }
   double oldest_time = newest_cam_time - params.init_window_time - 0.10;
+  // During a stationary SIL start, the camera feature database can be empty
+  // for a short interval (for example while the ROS 2 image queue is being
+  // discovered). Static initialization only needs the IMU window, so use its
+  // newest sample instead of blocking the complete vehicle startup on the
+  // first tracked feature.
+  if (newest_cam_time < 0 && imu_data != nullptr && !imu_data->empty()) {
+    newest_cam_time = imu_data->back().timestamp;
+    oldest_time = newest_cam_time - params.init_window_time - 0.10;
+  }
   if (newest_cam_time < 0 || oldest_time < 0) {
     return false;
   }
