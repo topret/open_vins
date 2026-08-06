@@ -105,8 +105,12 @@ int main(int argc, char **argv) {
   spinner.start();
   ros::waitForShutdown();
 #elif ROS_AVAILABLE == 2
-  // rclcpp::spin(node);
-  rclcpp::executors::MultiThreadedExecutor executor;
+  // The ROS2 visualizer already serializes the camera queue when
+  // multi_threading_subs=false. Use the matching executor here as well so an
+  // IMU callback cannot race an image callback while OpenVINS propagates and
+  // updates the same state. This is important for the SIL input stream, where
+  // both topics use Gazebo simulation timestamps.
+  rclcpp::executors::SingleThreadedExecutor executor;
   executor.add_node(node);
   executor.spin();
 #endif
