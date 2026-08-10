@@ -170,8 +170,15 @@ void ROS2Visualizer::setup_subscribers(std::shared_ptr<ov_core::YamlParser> pars
   _node->declare_parameter<std::string>("topic_imu", "/imu0");
   _node->get_parameter("topic_imu", topic_imu);
   parser->parse_external("relative_config_imu", "imu0", "rostopic", topic_imu);
-  sub_imu = _node->create_subscription<sensor_msgs::msg::Imu>(topic_imu, rclcpp::SensorDataQoS(),
-                                                              std::bind(&ROS2Visualizer::callback_inertial, this, std::placeholders::_1));
+  // The simulation intentionally serializes IMU and image callbacks to avoid
+  // estimator-state races. SensorDataQoS keeps only five messages, which is
+  // insufficient while a 20 Hz visual update is running against a 1 kHz IMU.
+  // Retain a bounded two-second best-effort backlog instead of introducing a
+  // second estimator thread.
+  const auto imu_qos = rclcpp::QoS(rclcpp::KeepLast(2048)).best_effort();
+  sub_imu = _node->create_subscription<sensor_msgs::msg::Imu>(
+      topic_imu, imu_qos,
+      std::bind(&ROS2Visualizer::callback_inertial, this, std::placeholders::_1));
   PRINT_INFO("subscribing to IMU: %s\n", topic_imu.c_str());
 
   // Logic for sync stereo subscriber
@@ -443,6 +450,11 @@ void ROS2Visualizer::callback_inertial(const sensor_msgs::msg::Imu::SharedPtr ms
   message.wm << msg->angular_velocity.x, msg->angular_velocity.y, msg->angular_velocity.z;
   message.am << msg->linear_acceleration.x, msg->linear_acceleration.y, msg->linear_acceleration.z;
 
+  const double previous_imu_timestamp = latest_imu_timestamp;
+  const bool have_previous_imu_timestamp = has_latest_imu_timestamp;
+  latest_imu_timestamp = message.timestamp;
+  has_latest_imu_timestamp = true;
+
   // send it to our VIO system
   _app->feed_measurement_imu(message);
   visualize_odometry(message.timestamp);
@@ -473,6 +485,22 @@ void ROS2Visualizer::callback_inertial(const sensor_msgs::msg::Imu::SharedPtr ms
       // We are able to process if we have at least one IMU measurement greater than the camera time
       double timestamp_imu_inC = message.timestamp - _app->get_state()->_calib_dt_CAMtoIMU->value()(0);
       while (!camera_queue.empty() && camera_queue.at(0).timestamp < timestamp_imu_inC) {
+        // select_imu_readings() needs two samples to form its terminal
+        // interpolation interval. Waiting for one newer sample is not enough
+        // when the preceding sample is still before the image timestamp.
+        if (!have_previous_imu_timestamp ||
+            camera_queue.at(0).timestamp >= previous_imu_timestamp) {
+          break;
+        }
+        // A delayed reliable camera sample can arrive after a newer image has
+        // advanced the estimator. Propagating it requests IMU data backwards
+        // in time and produces the 0-of-2/ZUPT false alarm.
+        if (camera_queue.at(0).timestamp <= _app->get_state()->_timestamp) {
+          PRINT_DEBUG(YELLOW "Dropping stale camera image at %.9f (state %.9f)\n" RESET,
+                      camera_queue.at(0).timestamp, _app->get_state()->_timestamp);
+          camera_queue.pop_front();
+          continue;
+        }
         auto rT0_1 = boost::posix_time::microsec_clock::local_time();
         double update_dt = 100.0 * (timestamp_imu_inC - camera_queue.at(0).timestamp);
         _app->feed_measurement_camera(camera_queue.at(0));

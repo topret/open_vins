@@ -184,8 +184,8 @@ protected:
   // Thread atomics
   std::atomic<bool> thread_update_running;
 
-  /// Queue up camera measurements sorted by time and trigger once we have
-  /// exactly one IMU measurement with timestamp newer than the camera measurement
+  /// Queue camera measurements sorted by time and trigger only after two IMU
+  /// samples have timestamps newer than the camera measurement.
   /// This also handles out-of-order camera measurements, which is rare, but
   /// a nice feature to have for general robustness to bad camera drivers.
   std::deque<ov_core::CameraData> camera_queue;
@@ -193,6 +193,12 @@ protected:
 
   // Last camera message timestamps we have received (mapped by cam id)
   std::map<int, double> camera_last_timestamp;
+
+  // The image callback is processed after the IMU callback. Retain the latest
+  // two timestamps so a camera image is not passed to propagation until it can
+  // be bounded by a valid terminal IMU interval.
+  double latest_imu_timestamp = 0.0;
+  bool has_latest_imu_timestamp = false;
 
   // Last timestamp we visualized at
   double last_visualization_timestamp = 0;
