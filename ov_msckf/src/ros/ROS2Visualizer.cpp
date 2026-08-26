@@ -275,60 +275,79 @@ void ROS2Visualizer::visualize() {
 
 void ROS2Visualizer::visualize_odometry(double timestamp) {
 
+  ++odometry_attempts_;
+
   // Return if we have not inited and a second has passes
-  if (!_app->initialized() || (timestamp - _app->initialized_time()) < 1)
+  if (!_app->initialized() || (timestamp - _app->initialized_time()) < 1) {
+    if (odometry_attempts_ % 1000U == 0U) {
+      PRINT_INFO("[odom-diagnostic] attempts=%llu initialized=%d timestamp=%.3f init=%.3f\n",
+                 static_cast<unsigned long long>(odometry_attempts_),
+                 _app->initialized() ? 1 : 0, timestamp, _app->initialized_time());
+    }
     return;
+  }
 
   // Get fast propagate state at the desired timestamp
   std::shared_ptr<State> state = _app->get_state();
   Eigen::Matrix<double, 13, 1> state_plus = Eigen::Matrix<double, 13, 1>::Zero();
   Eigen::Matrix<double, 12, 12> cov_plus = Eigen::Matrix<double, 12, 12>::Zero();
-  if (!_app->get_propagator()->fast_state_propagate(state, timestamp, state_plus, cov_plus))
+  if (!_app->get_propagator()->fast_state_propagate(state, timestamp, state_plus, cov_plus)) {
+    ++odometry_propagation_failures_;
+    if (odometry_propagation_failures_ % 100U == 0U) {
+      PRINT_WARNING("[odom-diagnostic] fast_state_propagate failed %llu/%llu at %.3f\n",
+                    static_cast<unsigned long long>(odometry_propagation_failures_),
+                    static_cast<unsigned long long>(odometry_attempts_), timestamp);
+    }
     return;
+  }
 
-  // Publish our odometry message if requested
-  if (pub_odomimu->get_subscription_count() != 0) {
+  // Publish every valid propagated state. Gating publication on the current
+  // discovery count can lose the entire startup stream when the controller
+  // subscriber is discovered just after OpenVINS initialization.
+  // Our odometry message
+  nav_msgs::msg::Odometry odomIinM;
+  odomIinM.header.stamp = ROSVisualizerHelper::get_time_from_seconds(timestamp);
+  odomIinM.header.frame_id = "global";
 
-    // Our odometry message
-    nav_msgs::msg::Odometry odomIinM;
-    odomIinM.header.stamp = ROSVisualizerHelper::get_time_from_seconds(timestamp);
-    odomIinM.header.frame_id = "global";
+  // The POSE component (orientation and position)
+  odomIinM.pose.pose.orientation.x = state_plus(0);
+  odomIinM.pose.pose.orientation.y = state_plus(1);
+  odomIinM.pose.pose.orientation.z = state_plus(2);
+  odomIinM.pose.pose.orientation.w = state_plus(3);
+  odomIinM.pose.pose.position.x = state_plus(4);
+  odomIinM.pose.pose.position.y = state_plus(5);
+  odomIinM.pose.pose.position.z = state_plus(6);
 
-    // The POSE component (orientation and position)
-    odomIinM.pose.pose.orientation.x = state_plus(0);
-    odomIinM.pose.pose.orientation.y = state_plus(1);
-    odomIinM.pose.pose.orientation.z = state_plus(2);
-    odomIinM.pose.pose.orientation.w = state_plus(3);
-    odomIinM.pose.pose.position.x = state_plus(4);
-    odomIinM.pose.pose.position.y = state_plus(5);
-    odomIinM.pose.pose.position.z = state_plus(6);
+  // The TWIST component (angular and linear velocities)
+  odomIinM.child_frame_id = "imu";
+  odomIinM.twist.twist.linear.x = state_plus(7);   // vel in local frame
+  odomIinM.twist.twist.linear.y = state_plus(8);   // vel in local frame
+  odomIinM.twist.twist.linear.z = state_plus(9);   // vel in local frame
+  odomIinM.twist.twist.angular.x = state_plus(10); // we do not estimate this...
+  odomIinM.twist.twist.angular.y = state_plus(11); // we do not estimate this...
+  odomIinM.twist.twist.angular.z = state_plus(12); // we do not estimate this...
 
-    // The TWIST component (angular and linear velocities)
-    odomIinM.child_frame_id = "imu";
-    odomIinM.twist.twist.linear.x = state_plus(7);   // vel in local frame
-    odomIinM.twist.twist.linear.y = state_plus(8);   // vel in local frame
-    odomIinM.twist.twist.linear.z = state_plus(9);   // vel in local frame
-    odomIinM.twist.twist.angular.x = state_plus(10); // we do not estimate this...
-    odomIinM.twist.twist.angular.y = state_plus(11); // we do not estimate this...
-    odomIinM.twist.twist.angular.z = state_plus(12); // we do not estimate this...
-
-    // Finally set the covariance in the message (in the order position then orientation as per ros convention)
-    Eigen::Matrix<double, 12, 12> Phi = Eigen::Matrix<double, 12, 12>::Zero();
-    Phi.block(0, 3, 3, 3).setIdentity();
-    Phi.block(3, 0, 3, 3).setIdentity();
-    Phi.block(6, 6, 6, 6).setIdentity();
-    cov_plus = Phi * cov_plus * Phi.transpose();
-    for (int r = 0; r < 6; r++) {
-      for (int c = 0; c < 6; c++) {
-        odomIinM.pose.covariance[6 * r + c] = cov_plus(r, c);
-      }
+  // Finally set the covariance in the message (in the order position then orientation as per ros convention)
+  Eigen::Matrix<double, 12, 12> Phi = Eigen::Matrix<double, 12, 12>::Zero();
+  Phi.block(0, 3, 3, 3).setIdentity();
+  Phi.block(3, 0, 3, 3).setIdentity();
+  Phi.block(6, 6, 6, 6).setIdentity();
+  cov_plus = Phi * cov_plus * Phi.transpose();
+  for (int r = 0; r < 6; r++) {
+    for (int c = 0; c < 6; c++) {
+      odomIinM.pose.covariance[6 * r + c] = cov_plus(r, c);
     }
-    for (int r = 0; r < 6; r++) {
-      for (int c = 0; c < 6; c++) {
-        odomIinM.twist.covariance[6 * r + c] = cov_plus(r + 6, c + 6);
-      }
+  }
+  for (int r = 0; r < 6; r++) {
+    for (int c = 0; c < 6; c++) {
+      odomIinM.twist.covariance[6 * r + c] = cov_plus(r + 6, c + 6);
     }
-    pub_odomimu->publish(odomIinM);
+  }
+  pub_odomimu->publish(odomIinM);
+  if (odometry_attempts_ % 1000U == 0U) {
+    PRINT_INFO("[odom-diagnostic] published attempts=%llu subscriptions=%zu\n",
+               static_cast<unsigned long long>(odometry_attempts_),
+               pub_odomimu->get_subscription_count());
   }
 
   // Publish our transform on TF

@@ -46,6 +46,7 @@
 #include <tf2_ros/transform_broadcaster.h>
 
 #include <atomic>
+#include <cstdint>
 #include <fstream>
 #include <memory>
 #include <mutex>
@@ -164,6 +165,10 @@ protected:
   typedef message_filters::sync_policies::ApproximateTime<sensor_msgs::msg::Image, sensor_msgs::msg::Image> sync_pol;
   std::vector<std::shared_ptr<message_filters::Synchronizer<sync_pol>>> sync_cam;
   std::vector<std::shared_ptr<message_filters::Subscriber<sensor_msgs::msg::Image>>> sync_subs_cam;
+
+  // Startup diagnostics for SIL initialization/odometry publication.
+  std::uint64_t odometry_attempts_{0};
+  std::uint64_t odometry_propagation_failures_{0};
 
   // For path viz
   std::vector<geometry_msgs::msg::PoseStamped> poses_imu;
