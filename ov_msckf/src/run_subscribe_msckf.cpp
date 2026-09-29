@@ -19,10 +19,14 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <fstream>
 #include <memory>
+#include <opencv2/opencv.hpp>
 
 #include "core/VioManager.h"
 #include "core/VioManagerOptions.h"
+#include "cam/CamEqui.h"
+#include "cam/CamRadtan.h"
 #include "utils/dataset_reader.h"
 
 #if ROS_AVAILABLE == 1
@@ -32,6 +36,51 @@
 #include "ros/ROS2Visualizer.h"
 #include <rclcpp/rclcpp.hpp>
 #endif
+
+static bool load_camera_info(const std::string &path, ov_msckf::VioManagerOptions &params) {
+  if (path.empty()) {
+    return true;
+  }
+  if (!std::ifstream(path).good()) {
+    PRINT_WARNING("camera_info_path does not exist, using estimator config: %s\n", path.c_str());
+    return true;
+  }
+  cv::FileStorage file(path, cv::FileStorage::READ);
+  if (!file.isOpened()) {
+    PRINT_ERROR("unable to open camera_info_path: %s\n", path.c_str());
+    return false;
+  }
+  int width = 0, height = 0;
+  std::string distortion_model;
+  file["image_width"] >> width;
+  file["image_height"] >> height;
+  file["distortion_model"] >> distortion_model;
+  std::vector<double> k, d;
+  file["camera_matrix"]["data"] >> k;
+  file["distortion_coefficients"]["data"] >> d;
+  if (width <= 0 || height <= 0 || k.size() != 9 || d.size() < 4 || params.camera_intrinsics.count(0) == 0) {
+    PRINT_ERROR("invalid cam0 CameraInfo YAML: %s\n", path.c_str());
+    return false;
+  }
+  if (distortion_model == "plumb_bob") {
+    params.camera_intrinsics[0] = std::make_shared<ov_core::CamRadtan>(width, height);
+  } else if (distortion_model == "equidistant") {
+    params.camera_intrinsics[0] = std::make_shared<ov_core::CamEqui>(width, height);
+  } else {
+    PRINT_ERROR("unsupported cam0 distortion_model '%s' in %s\n", distortion_model.c_str(), path.c_str());
+    return false;
+  }
+  Eigen::VectorXd values = Eigen::VectorXd::Zero(8);
+  values(0) = k[0];
+  values(1) = k[4];
+  values(2) = k[2];
+  values(3) = k[5];
+  for (int i = 0; i < 4; ++i)
+    values(4 + i) = d[i];
+  params.camera_intrinsics.at(0)->set_value(values);
+  PRINT_INFO("loaded cam0 intrinsics from %s\n", path.c_str());
+  return true;
+}
 
 using namespace ov_msckf;
 
@@ -47,6 +96,7 @@ int main(int argc, char **argv) {
 
   // Ensure we have a path, if the user passes it then we should use it
   std::string config_path = "unset_path_to_config.yaml";
+  std::string camera_info_path = "/userdata/config/camera_info_cam0_1920x1080.yaml";
   if (argc > 1) {
     config_path = argv[1];
   }
@@ -56,6 +106,7 @@ int main(int argc, char **argv) {
   ros::init(argc, argv, "run_subscribe_msckf");
   auto nh = std::make_shared<ros::NodeHandle>("~");
   nh->param<std::string>("config_path", config_path, config_path);
+  nh->param<std::string>("camera_info_path", camera_info_path, camera_info_path);
 #elif ROS_AVAILABLE == 2
   // Launch our ros node
   rclcpp::init(argc, argv);
@@ -63,7 +114,10 @@ int main(int argc, char **argv) {
   options.allow_undeclared_parameters(true);
   options.automatically_declare_parameters_from_overrides(true);
   auto node = std::make_shared<rclcpp::Node>("run_subscribe_msckf", options);
+  if (!node->has_parameter("camera_info_path"))
+    node->declare_parameter<std::string>("camera_info_path", camera_info_path);
   node->get_parameter<std::string>("config_path", config_path);
+  node->get_parameter<std::string>("camera_info_path", camera_info_path);
 #endif
 
   // Load the config
@@ -82,6 +136,8 @@ int main(int argc, char **argv) {
   // Create our VIO system
   VioManagerOptions params;
   params.print_and_load(parser);
+  if (!load_camera_info(camera_info_path, params))
+    return EXIT_FAILURE;
   sys = std::make_shared<VioManager>(params);
 #if ROS_AVAILABLE == 1
   viz = std::make_shared<ROS1Visualizer>(nh, sys);

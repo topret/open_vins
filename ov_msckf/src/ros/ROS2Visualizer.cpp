@@ -31,12 +31,18 @@
 #include "utils/print.h"
 #include "utils/sensor_data.h"
 
+#include <cstdio>
+
 using namespace ov_core;
 using namespace ov_type;
 using namespace ov_msckf;
 
 ROS2Visualizer::ROS2Visualizer(std::shared_ptr<rclcpp::Node> node, std::shared_ptr<VioManager> app, std::shared_ptr<Simulator> sim)
     : _node(node), _app(app), _sim(sim), thread_update_running(false) {
+
+  if (!_node->has_parameter("camera_info_path"))
+    _node->declare_parameter<std::string>("camera_info_path", "/userdata/config/camera_info_cam0_1920x1080.yaml");
+  _node->get_parameter("camera_info_path", camera_info_path_);
 
   // Setup our transform broadcaster
   mTfBr = std::make_shared<tf2_ros::TransformBroadcaster>(node);
@@ -379,6 +385,8 @@ void ROS2Visualizer::visualize_odometry(double timestamp) {
 
 void ROS2Visualizer::visualize_final() {
 
+  save_camera_info();
+
   // Final time offset value
   if (_app->get_state()->_options.do_calib_camera_timeoffset) {
     PRINT_INFO(REDPURPLE "camera-imu timeoffset = %.5f\n\n" RESET, _app->get_state()->_calib_dt_CAMtoIMU->value()(0));
@@ -461,6 +469,38 @@ void ROS2Visualizer::visualize_final() {
   // Print the total time
   rT2 = boost::posix_time::microsec_clock::local_time();
   PRINT_INFO(REDPURPLE "TIME: %.3f seconds\n\n" RESET, (rT2 - rT1).total_microseconds() * 1e-6);
+}
+
+void ROS2Visualizer::save_camera_info() {
+  if (camera_info_path_.empty() || _app->get_state()->_cam_intrinsics.count(0) == 0)
+    return;
+  const auto values = _app->get_state()->_cam_intrinsics.at(0)->value();
+  const auto camera = _app->get_params().camera_intrinsics.at(0);
+  const bool equidistant = std::dynamic_pointer_cast<ov_core::CamEqui>(camera) != nullptr;
+  const std::string temporary = camera_info_path_ + ".tmp";
+  cv::FileStorage file(temporary, cv::FileStorage::WRITE);
+  if (!file.isOpened()) {
+    PRINT_ERROR("unable to save cam0 CameraInfo YAML: %s\n", camera_info_path_.c_str());
+    return;
+  }
+  file << "image_width" << camera->w();
+  file << "image_height" << camera->h();
+  file << "camera_name" << "cam0";
+  file << "camera_matrix" << "{" << "rows" << 3 << "cols" << 3 << "data"
+       << std::vector<double>{values(0), 0.0, values(2), 0.0, values(1), values(3), 0.0, 0.0, 1.0} << "}";
+  file << "distortion_model" << (equidistant ? "equidistant" : "plumb_bob");
+  std::vector<double> distortion{values(4), values(5), values(6), values(7)};
+  if (!equidistant)
+    distortion.push_back(0.0);
+  file << "distortion_coefficients" << "{" << "rows" << 1 << "cols" << static_cast<int>(distortion.size()) << "data"
+       << distortion << "}";
+  file << "rectification_matrix" << "{" << "rows" << 3 << "cols" << 3 << "data"
+       << std::vector<double>{1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0} << "}";
+  file << "projection_matrix" << "{" << "rows" << 3 << "cols" << 4 << "data"
+       << std::vector<double>{values(0), 0.0, values(2), 0.0, 0.0, values(1), values(3), 0.0, 0.0, 0.0, 1.0, 0.0} << "}";
+  file.release();
+  if (std::rename(temporary.c_str(), camera_info_path_.c_str()) != 0)
+    PRINT_ERROR("unable to replace cam0 CameraInfo YAML: %s\n", camera_info_path_.c_str());
 }
 
 void ROS2Visualizer::callback_inertial(const sensor_msgs::msg::Imu::SharedPtr msg) {

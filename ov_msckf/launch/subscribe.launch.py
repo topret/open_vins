@@ -44,6 +44,11 @@ launch_args = [
         name="save_total_state",
         default_value="false",
         description="record the total state with calibration and features to a txt file",
+    ),
+    DeclareLaunchArgument(
+        name="camera_info_path",
+        default_value="/userdata/config/camera_info_cam0_1920x1080.yaml",
+        description="ROS CameraInfo YAML used for cam0 intrinsics and updated on shutdown",
     )
 ]
 
@@ -85,6 +90,7 @@ def launch_setup(context):
             {"use_stereo": LaunchConfiguration("use_stereo")},
             {"max_cameras": LaunchConfiguration("max_cameras")},
             {"save_total_state": LaunchConfiguration("save_total_state")},
+            {"camera_info_path": LaunchConfiguration("camera_info_path")},
             {"config_path": config_path},
         ],
     )
