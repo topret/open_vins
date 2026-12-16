@@ -112,5 +112,14 @@ install(TARGETS test_sim_repeat DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY launch/ DESTINATION share/${PROJECT_NAME}/launch/)
 install(DIRECTORY ../config/ DESTINATION share/${PROJECT_NAME}/config/)
 
+if(BUILD_TESTING)
+  add_test(NAME test_sim_meas
+    COMMAND $<TARGET_FILE:test_sim_meas>
+      ${CMAKE_CURRENT_SOURCE_DIR}/../config/rpng_sim/estimator_config.yaml)
+  set_tests_properties(test_sim_meas PROPERTIES
+    TIMEOUT 180
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../../..")
+endif()
+
 # finally define this as the package
 ament_package()

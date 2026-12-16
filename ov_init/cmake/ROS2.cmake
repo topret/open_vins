@@ -82,6 +82,15 @@ install(TARGETS test_dynamic_init DESTINATION lib/${PROJECT_NAME})
 # Install launch and config directories
 install(DIRECTORY launch/ DESTINATION share/${PROJECT_NAME}/launch/)
 
+if(BUILD_TESTING)
+  add_test(NAME test_simulation
+    COMMAND $<TARGET_FILE:test_simulation>
+      ${CMAKE_CURRENT_SOURCE_DIR}/../config/rpng_sim/estimator_config.yaml)
+  set_tests_properties(test_simulation PROPERTIES
+    TIMEOUT 60
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../../..")
+endif()
+
 # finally define this as the package
 ament_package()
 

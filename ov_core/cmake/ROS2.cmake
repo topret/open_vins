@@ -82,5 +82,15 @@ ament_target_dependencies(test_profile rclcpp cv_bridge)
 target_link_libraries(test_profile ov_core_lib ${thirdparty_libraries})
 install(TARGETS test_profile DESTINATION lib/${PROJECT_NAME})
 
+if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+  # Deterministic contract tests for camera math, feature database, TrackSIM,
+  # CPI preintegration and JPL quaternion used by the flight VIO front end.
+  ament_add_gtest(test_ov_core_contract test/test_ov_core_contract.cpp)
+  target_include_directories(test_ov_core_contract PRIVATE src ${EIGEN3_INCLUDE_DIR})
+  ament_target_dependencies(test_ov_core_contract rclcpp cv_bridge)
+  target_link_libraries(test_ov_core_contract ov_core_lib ${thirdparty_libraries})
+endif()
+
 # finally define this as the package
 ament_package()
