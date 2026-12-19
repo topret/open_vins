@@ -182,7 +182,16 @@ int main(int argc, char **argv) {
   viz->visualize_final();
   ros::shutdown();
 #elif ROS_AVAILABLE == 2
-  viz->visualize_final();
+  // Destroy the visualizer (and its publishers/subscribers) while the ROS
+  // context is still valid; otherwise publisher cleanup after shutdown can
+  // abort the process even though the simulation completed successfully.
+  if (viz) {
+    viz->visualize_final();
+    viz.reset();
+  }
+  sys.reset();
+  sim.reset();
+  node.reset();
   rclcpp::shutdown();
 #endif
 

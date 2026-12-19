@@ -113,12 +113,23 @@ install(DIRECTORY launch/ DESTINATION share/${PROJECT_NAME}/launch/)
 install(DIRECTORY ../config/ DESTINATION share/${PROJECT_NAME}/config/)
 
 if(BUILD_TESTING)
+  enable_testing()
   add_test(NAME test_sim_meas
     COMMAND $<TARGET_FILE:test_sim_meas>
       ${CMAKE_CURRENT_SOURCE_DIR}/../config/rpng_sim/estimator_config.yaml)
   set_tests_properties(test_sim_meas PROPERTIES
     TIMEOUT 180
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../../..")
+
+  # Deterministic flight-core coverage harness (fast -O0 unit/in-process test)
+  add_executable(test_flight_coverage src/test_flight_coverage.cpp)
+  ament_target_dependencies(test_flight_coverage ${ament_libraries})
+  target_link_libraries(test_flight_coverage ov_msckf_lib ${thirdparty_libraries})
+  target_compile_options(test_flight_coverage PRIVATE -O0)
+  install(TARGETS test_flight_coverage DESTINATION lib/${PROJECT_NAME})
+  add_test(NAME test_flight_coverage
+    COMMAND $<TARGET_FILE:test_flight_coverage>
+      ${CMAKE_CURRENT_SOURCE_DIR}/../config/rpng_sim/estimator_config.yaml)
 endif()
 
 # finally define this as the package
